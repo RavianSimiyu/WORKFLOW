@@ -1,21 +1,22 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
   Clock,
   CalendarDays,
-  Trash2,
 } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
 
+const supabase = createClient();
 const HOURS = Array.from({ length: 8 }, (_, i) => i + 9);
 
 function getMonday(date: Date) {
   const result = new Date(date);
   const day = result.getDay();
-  result.setDate(result.getDate() - (day === 0 ? 6 : day - 1));
+  result.setDate(result.getDate() + (day === 0 ? 6 : 1) - day);
   result.setHours(0, 0, 0, 0);
   return result;
 }
@@ -33,21 +34,84 @@ function getWeek(start: Date) {
   });
 }
 
+function slotKey(date: string, hour: number) {
+  return `${date}-${hour}`;
+}
+
+function keyToDate(key: string) {
+  const [year, month, day, hour] = key.split("-").map(Number);
+  return new Date(year, month, day, hour, 0, 0, 0);
+}
+
+function dateToKey(date: Date) {
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}-${date.getHours()}`;
+}
+
 export default function AvailabilityPage() {
   const [weekStart, setWeekStart] = useState(() =>
     getMonday(new Date())
   );
+
   const [selected, setSelected] = useState<string[]>([]);
   const [published, setPublished] = useState<string[]>([]);
+  const [reserved, setReserved] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
 
   const week = getWeek(weekStart);
 
-  function slotKey(date: string, hour: number) {
-    return `${date}-${hour}`;
-  }
+  useEffect(() => {
+    async function loadAvailability() {
+      setLoading(true);
+      setError("");
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        setError("Please sign in to view your availability.");
+        setLoading(false);
+        return;
+      }
+
+      const { data, error: fetchError } = await supabase
+        .from("availability_slots")
+        .select("starts_at, status")
+        .in("status", ["published", "reserved"]);
+
+      if (fetchError) {
+        setError(fetchError.message);
+        setLoading(false);
+        return;
+      }
+
+      const publishedSlots: string[] = [];
+      const reservedSlots: string[] = [];
+
+      data.forEach((slot) => {
+        const key = dateToKey(new Date(slot.starts_at));
+
+        if (slot.status === "published") {
+          publishedSlots.push(key);
+        } else if (slot.status === "reserved") {
+          reservedSlots.push(key);
+        }
+      });
+
+      setPublished(publishedSlots);
+      setReserved(reservedSlots);
+      setLoading(false);
+    }
+
+    loadAvailability();
+  }, []);
 
   function toggleSlot(key: string) {
-    if (published.includes(key)) return;
+    if (published.includes(key) || reserved.includes(key)) return;
 
     setSelected((previous) =>
       previous.includes(key)
@@ -56,17 +120,57 @@ export default function AvailabilityPage() {
     );
   }
 
-  function publishAvailability() {
+  async function publishAvailability() {
+    if (selected.length === 0 || saving) return;
+
+    setSaving(true);
+    setError("");
+    setMessage("");
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      setError("Please sign in before publishing availability.");
+      setSaving(false);
+      return;
+    }
+
+    const timezone =
+      Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+    const rows = selected.map((key) => {
+      const start = keyToDate(key);
+      const end = new Date(start.getTime() + 60 * 60 * 1000);
+
+      return {
+        contributor_id: user.id,
+        starts_at: start.toISOString(),
+        ends_at: end.toISOString(),
+        timezone,
+        status: "published",
+      };
+    });
+
+    const { error: insertError } = await supabase
+      .from("availability_slots")
+      .insert(rows);
+
+    if (insertError) {
+      setError(insertError.message);
+      setSaving(false);
+      return;
+    }
+
     setPublished((previous) =>
       Array.from(new Set([...previous, ...selected]))
     );
-    setSelected([]);
-  }
 
-  function removeSlot(key: string) {
-    setPublished((previous) =>
-      previous.filter((slot) => slot !== key)
-    );
+    setSelected([]);
+    setMessage("Your availability has been published successfully.");
+    setSaving(false);
   }
 
   function changeWeek(direction: number) {
@@ -77,6 +181,7 @@ export default function AvailabilityPage() {
   }
 
   const publishedCount = published.length;
+  const reservedCount = reserved.length;
   const draftCount = selected.length;
 
   return (
@@ -109,11 +214,23 @@ export default function AvailabilityPage() {
           />
           <SummaryCard
             title="Reserved hours"
-            value="0h"
-            description="No active reservations"
+            value={`${reservedCount}h`}
+            description="Hours reserved for commitments"
             icon={<Clock />}
           />
         </div>
+
+        {error && (
+          <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {error}
+          </div>
+        )}
+
+        {message && (
+          <div className="rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-700">
+            {message}
+          </div>
+        )}
 
         <section className="rounded-2xl border bg-white p-6 shadow-sm">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -158,64 +275,72 @@ export default function AvailabilityPage() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <div className="min-w-[850px]">
-              <div className="grid grid-cols-8 gap-2">
-                <div className="p-3 text-sm text-slate-400">
-                  Time
-                </div>
-
-                {week.map((day) => (
-                  <div key={day.key} className="p-2 text-center">
-                    <div className="text-sm font-medium">
-                      {day.day}
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      {day.date.getDate()}
-                    </div>
+          {loading ? (
+            <p className="py-8 text-center text-slate-500">
+              Loading your availability...
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <div className="min-w-[850px]">
+                <div className="grid grid-cols-8 gap-2">
+                  <div className="p-3 text-sm text-slate-400">
+                    Time
                   </div>
-                ))}
 
-                {HOURS.map((hour) => (
-                  <>
-                    <div
-                      key={`label-${hour}`}
-                      className="flex items-center text-sm text-slate-500"
-                    >
-                      {`${hour}:00`}
+                  {week.map((day) => (
+                    <div key={day.key} className="p-2 text-center">
+                      <div className="text-sm font-medium">
+                        {day.day}
+                      </div>
+                      <div className="text-xs text-slate-400">
+                        {day.date.getDate()}
+                      </div>
                     </div>
+                  ))}
 
-                    {week.map((day) => {
-                      const key = slotKey(day.key, hour);
-                      const isPublished = published.includes(key);
-                      const isSelected = selected.includes(key);
+                  {HOURS.map((hour) => (
+                    <div key={hour} className="contents">
+                      <div className="flex items-center text-sm text-slate-500">
+                        {`${hour}:00`}
+                      </div>
 
-                      return (
-                        <button
-                          key={key}
-                          onClick={() => toggleSlot(key)}
-                          disabled={isPublished}
-                          className={`h-12 rounded-lg border text-xs transition ${
-                            isPublished
-                              ? "border-green-200 bg-green-100 text-green-800 cursor-not-allowed"
+                      {week.map((day) => {
+                        const key = slotKey(day.key, hour);
+                        const isPublished = published.includes(key);
+                        const isReserved = reserved.includes(key);
+                        const isSelected = selected.includes(key);
+
+                        return (
+                          <button
+                            key={key}
+                            onClick={() => toggleSlot(key)}
+                            disabled={isPublished || isReserved}
+                            className={`h-12 rounded-lg border text-xs transition ${
+                              isReserved
+                                ? "border-orange-200 bg-orange-100 text-orange-800 cursor-not-allowed"
+                                : isPublished
+                                ? "border-green-200 bg-green-100 text-green-800 cursor-not-allowed"
+                                : isSelected
+                                ? "border-blue-400 bg-blue-100 text-blue-800"
+                                : "border-slate-200 bg-white hover:border-blue-300 hover:bg-blue-50"
+                            }`}
+                          >
+                            {isReserved
+                              ? "Reserved"
+                              : isPublished
+                              ? "Published"
                               : isSelected
-                              ? "border-blue-400 bg-blue-100 text-blue-800"
-                              : "border-slate-200 bg-white hover:border-blue-300 hover:bg-blue-50"
-                          }`}
-                        >
-                          {isPublished
-                            ? "Published"
-                            : isSelected
-                            ? "Selected"
-                            : "Available"}
-                        </button>
-                      );
-                    })}
-                  </>
-                ))}
+                              ? "Selected"
+                              : "Available"}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
             <p className="text-sm text-slate-500">
@@ -224,10 +349,10 @@ export default function AvailabilityPage() {
 
             <button
               onClick={publishAvailability}
-              disabled={draftCount === 0}
+              disabled={draftCount === 0 || saving || loading}
               className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              Publish availability
+              {saving ? "Publishing..." : "Publish availability"}
             </button>
           </div>
         </section>
@@ -237,20 +362,17 @@ export default function AvailabilityPage() {
             Published slots
           </h2>
 
-          {published.length === 0 ? (
+          {loading ? (
+            <p className="text-sm text-slate-500">Loading slots...</p>
+          ) : published.length + reserved.length === 0 ? (
             <p className="text-sm text-slate-500">
               You haven't published any availability yet.
             </p>
           ) : (
             <div className="space-y-3">
-              {published.map((key) => {
-                const parts = key.split("-");
-                const hour = Number(parts[3]);
-                const date = new Date(
-                  Number(parts[0]),
-                  Number(parts[1]),
-                  Number(parts[2])
-                );
+              {[...published, ...reserved].sort().map((key) => {
+                const date = keyToDate(key);
+                const isReserved = reserved.includes(key);
 
                 return (
                   <div
@@ -266,17 +388,19 @@ export default function AvailabilityPage() {
                         })}
                       </p>
                       <p className="text-sm text-slate-500">
-                        {hour}:00 – {hour + 1}:00
+                        {date.getHours()}:00 – {date.getHours() + 1}:00
                       </p>
                     </div>
 
-                    <button
-                      onClick={() => removeSlot(key)}
-                      className="rounded-lg p-2 text-red-500 hover:bg-red-50"
-                      aria-label="Remove published slot"
+                    <span
+                      className={`rounded-full px-3 py-1 text-xs font-medium ${
+                        isReserved
+                          ? "bg-orange-100 text-orange-800"
+                          : "bg-green-100 text-green-800"
+                      }`}
                     >
-                      <Trash2 size={18} />
-                    </button>
+                      {isReserved ? "Reserved" : "Published"}
+                    </span>
                   </div>
                 );
               })}
