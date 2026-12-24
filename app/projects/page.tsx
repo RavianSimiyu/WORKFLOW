@@ -1,6 +1,8 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { createClient } from '@/lib/supabase/client';
+
 import {
   Plus,
   Search,
@@ -13,64 +15,19 @@ import {
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
+const supabase = createClient();
+
 type Project = {
-  id: number;
+  id: string;
   name: string;
-  description: string;
-  manager: string;
-  department: string;
-  deadline: string;
+  description: string | null;
+  created_by: string;
+  due_date: string | null;
+  department_id: string | null;
   priority: 'Low' | 'Medium' | 'High' | 'Urgent';
   status: 'Planning' | 'In Progress' | 'Completed' | 'On Hold';
   progress: number;
 };
-
-const initialProjects: Project[] = [
-  {
-    id: 1,
-    name: 'Website Redesign',
-    description: 'Redesign the company website and improve user experience.',
-    manager: 'James Doe',
-    department: 'Marketing',
-    deadline: '2026-12-28',
-    priority: 'High',
-    status: 'In Progress',
-    progress: 75,
-  },
-  {
-    id: 2,
-    name: 'Mobile Application',
-    description: 'Develop the next generation of our mobile application.',
-    manager: 'Sarah Kim',
-    department: 'Development',
-    deadline: '2027-01-20',
-    priority: 'Urgent',
-    status: 'In Progress',
-    progress: 45,
-  },
-  {
-    id: 3,
-    name: 'Brand Strategy',
-    description: 'Establish new brand guidelines and visual identity.',
-    manager: 'Alex Morgan',
-    department: 'Design',
-    deadline: '2027-01-10',
-    priority: 'Medium',
-    status: 'Planning',
-    progress: 10,
-  },
-  {
-    id: 4,
-    name: 'Customer Research',
-    description: 'Research customer needs and market opportunities.',
-    manager: 'Emily Smith',
-    department: 'Marketing',
-    deadline: '2026-12-18',
-    priority: 'Low',
-    status: 'Completed',
-    progress: 100,
-  },
-];
 
 const priorityColors: Record<string, string> = {
   Low: 'bg-slate-100 text-slate-600',
@@ -88,25 +45,87 @@ const statusColors: Record<string, string> = {
 
 export default function ProjectsPage() {
   const router = useRouter();
-  const [projects, setProjects] = useState(initialProjects);
+
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('All');
   const [showModal, setShowModal] = useState(false);
-
-  const [form, setForm] = useState({
+  const [saving, setSaving] = useState(false);
+ 
+  const [form, setForm] = useState<{
+    name: string;
+    description: string;
+    deadline: string;
+    priority: Project['priority'];
+  }>({
     name: '',
     description: '',
-    manager: '',
-    department: 'Development',
     deadline: '',
     priority: 'Medium',
   });
 
+  useEffect(() => {
+    let active = true;
+  
+    async function loadProjects() {
+      try {
+        setLoading(true);
+        setError(null);
+  
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+  
+        if (authError) throw authError;
+        if (!user) throw new Error('Please sign in to view your projects.');
+  
+        const { data, error: queryError } = await supabase
+          .from('projects')
+          .select(`
+            id,
+            name,
+            description,
+            created_by,
+            due_date,
+            department_id,
+            priority,
+            status,
+            progress
+          `)
+          .eq('created_by', user.id)
+          .order('created_at', { ascending: false });
+  
+        if (queryError) throw queryError;
+  
+        if (active) {
+          setProjects((data ?? []) as Project[]);
+        }
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error ? err.message : 'Failed to load projects.'
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+  
+    loadProjects();
+  
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const filteredProjects = useMemo(() => {
     return projects.filter((project) => {
       const matchesSearch =
-        project.name.toLowerCase().includes(search.toLowerCase()) ||
-        project.department.toLowerCase().includes(search.toLowerCase());
+        project.name.toLowerCase().includes(search.toLowerCase());
 
       const matchesFilter = filter === 'All' || project.status === filter;
 
@@ -114,33 +133,71 @@ export default function ProjectsPage() {
     });
   }, [projects, search, filter]);
 
-  function createProject(e: React.FormEvent<HTMLFormElement>) {
+  async function createProject(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-
-    const newProject: Project = {
-      id: Date.now(),
-      name: form.name.trim(),
-      description: form.description.trim(),
-      manager: form.manager.trim(),
-      department: form.department,
-      deadline: form.deadline,
-      priority: form.priority as Project['priority'],
-      status: 'Planning',
-      progress: 0,
-    };
-
-    setProjects((current) => [newProject, ...current]);
-
-    setForm({
-      name: '',
-      description: '',
-      manager: '',
-      department: 'Development',
-      deadline: '',
-      priority: 'Medium',
-    });
-
-    setShowModal(false);
+  
+    if (saving) return;
+  
+    setSaving(true);
+    setError(null);
+  
+    try {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+  
+      if (authError || !user) {
+        throw new Error('You must be signed in to create a project.');
+      }
+  
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('company_id')
+        .eq('id', user.id)
+        .single();
+  
+      if (profileError || !profile?.company_id) {
+        throw new Error('Your user profile does not have a company assigned.');
+      }
+  
+      const { data: newProject, error: insertError } = await supabase
+        .from('projects')
+        .insert({
+          name: form.name.trim(),
+          description: form.description.trim() || null,
+          created_by: user.id,
+          company_id: profile.company_id,
+          due_date: form.deadline || null,
+          priority: form.priority,
+          status: 'Planning',
+          progress: 0,
+        })
+        .select()
+        .single();
+  
+      if (insertError) {
+        throw insertError;
+      }
+  
+      setProjects((current) => [newProject as Project, ...current]);
+  
+      setForm({
+        name: '',
+        description: '',
+        deadline: '',
+        priority: 'Medium',
+      });
+  
+      setShowModal(false);
+    } catch (err) {
+      console.error('Project creation failed:', err);
+      setError(
+        err instanceof Error ? err.message : 'Could not create project.'
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -194,7 +251,7 @@ export default function ProjectsPage() {
             >
               <p className="text-sm text-slate-500">{stat.label}</p>
               <p className="mt-3 text-3xl font-bold text-slate-900">
-                {stat.value}
+                {loading ? '—' : stat.value}
               </p>
             </div>
           ))}
@@ -224,9 +281,22 @@ export default function ProjectsPage() {
             <option>On Hold</option>
           </select>
         </div>
+        
+        {loading && (
+          <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
+            Loading your projects...
+        </div>
+        )}
+
+        {error && (
+          <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {error}
+         </div>
+        )}
 
         {/* Projects grid */}
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+        {!loading  && !error && filteredProjects.length > 0 && (
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
           {filteredProjects.map((project) => (
             <article
               key={project.id}
@@ -287,25 +357,28 @@ export default function ProjectsPage() {
               <div className="space-y-3 border-t border-slate-100 pt-4">
                 <div className="flex items-center gap-2 text-xs text-slate-500">
                   <Users size={15} />
-                  <span>{project.manager}</span>
-                  <span className="ml-auto">{project.department}</span>
+                  <span>Created by you</span>
                 </div>
+                {project.due_date && (
                 <div className="flex items-center gap-2 text-xs text-slate-500">
                   <CalendarDays size={15} />
                   <span>
                     Due{' '}
                     {new Date(
-                      project.deadline + 'T12:00:00'
+                      project.due_date + 'T12:00:00'
                     ).toLocaleDateString('en-GB')}
                   </span>
                   <ArrowUpRight size={14} className="ml-auto" />
                 </div>
+              )}
               </div>
             </article>
           ))}
         </div>
+        )}
+        
 
-        {filteredProjects.length === 0 && (
+        {!loading && !error && filteredProjects.length === 0 && (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white py-16 text-center">
             <FolderKanban className="mx-auto mb-3 text-slate-300" size={35} />
             <h3 className="font-semibold text-slate-700">No projects found</h3>
@@ -367,48 +440,13 @@ export default function ProjectsPage() {
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-sm font-medium">
-                    Project manager *
-                  </label>
-                  <input
-                    required
-                    value={form.manager}
-                    onChange={(e) =>
-                      setForm({ ...form, manager: e.target.value })
-                    }
-                    placeholder="Enter manager name"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-violet-500"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="mb-1.5 block text-sm font-medium">
-                      Department
-                    </label>
-                    <select
-                      value={form.department}
-                      onChange={(e) =>
-                        setForm({ ...form, department: e.target.value })
-                      }
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm"
-                    >
-                      <option>Development</option>
-                      <option>Marketing</option>
-                      <option>Design</option>
-                      <option>Operations</option>
-                      <option>Finance</option>
-                    </select>
-                  </div>
-
-                  <div>
                     <label className="mb-1.5 block text-sm font-medium">
                       Priority
                     </label>
                     <select
                       value={form.priority}
                       onChange={(e) =>
-                        setForm({ ...form, priority: e.target.value })
+                        setForm({ ...form, priority: e.target.value as Project['priority']})
                       }
                       className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm"
                     >
@@ -418,14 +456,13 @@ export default function ProjectsPage() {
                       <option>Urgent</option>
                     </select>
                   </div>
-                </div>
+                
 
                 <div>
                   <label className="mb-1.5 block text-sm font-medium">
                     Deadline *
                   </label>
                   <input
-                    required
                     type="date"
                     value={form.deadline}
                     onChange={(e) =>
@@ -445,9 +482,10 @@ export default function ProjectsPage() {
                   </button>
                   <button
                     type="submit"
-                    className="rounded-lg bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-700"
-                  >
-                    Create Project
+                    disabled={saving}
+                    className="rounded-lg bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
+>
+                    {saving ? 'Creating...' : 'Create Project'}
                   </button>
                 </div>
               </form>
