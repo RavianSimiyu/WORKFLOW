@@ -16,52 +16,7 @@ import { useParams } from 'next/navigation';
 import { Plus, ArrowLeft, Calendar, User, X } from 'lucide-react';
 import Link from 'next/link';
 
-type Status = 'To Do' | 'In Progress' | 'Completed';
-type Priority = 'Low' | 'Medium' | 'High';
-
-type Task = {
-  id: number;
-  title: string;
-  assignee: string;
-  priority: Priority;
-  status: Status;
-  dueDate: string;
-};
-
-const initialTasks: Task[] = [
-  {
-    id: 1,
-    title: 'Research competitor websites',
-    assignee: 'Alex Morgan',
-    priority: 'High',
-    status: 'Completed',
-    dueDate: '2026-12-15',
-  },
-  {
-    id: 2,
-    title: 'Create homepage wireframes',
-    assignee: 'Sarah Chen',
-    priority: 'High',
-    status: 'In Progress',
-    dueDate: '2026-12-18',
-  },
-  {
-    id: 3,
-    title: 'Design website components',
-    assignee: 'James Wilson',
-    priority: 'Medium',
-    status: 'To Do',
-    dueDate: '2026-12-22',
-  },
-  {
-    id: 4,
-    title: 'Review designs with the team',
-    assignee: 'Alex Morgan',
-    priority: 'Low',
-    status: 'To Do',
-    dueDate: '2026-12-25',
-  },
-];
+import { useProject, type Task, type Status, type Priority } from '@/lib/useProject';
 
 const columns: Status[] = ['To Do', 'In Progress', 'Completed'];
 
@@ -70,7 +25,7 @@ function DraggableTask({
   onDelete,
 }: {
   task: Task;
-  onDelete: (id: number) => void;
+  onDelete: (id: string) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform } = useDraggable({
     id: task.id,
@@ -139,7 +94,7 @@ function KanbanColumn({
 }: {
   column: Status;
   tasks: Task[];
-  onDelete: (id: number) => void;
+  onDelete: (id: string) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: `column:${column}`,
@@ -176,9 +131,10 @@ function KanbanColumn({
 
 export default function KanbanPage() {
   const params = useParams();
-  const id = params.id;
+  const id = String(params.id);
+  const { project, tasks, members, loading, error, addTask: createTask, moveTask, deleteTask } =
+    useProject(id);
 
-  const [tasks, setTasks] = useState<Task[]>(initialTasks);
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: {
@@ -198,57 +154,33 @@ export default function KanbanPage() {
 
     const newStatus = target.replace('column:', '') as Status;
 
-    moveTask(Number(active.id), newStatus);
+    const taskId = String(active.id);
+    if (tasks.find((t) => t.id === taskId)?.status !== newStatus) moveTask(taskId, newStatus);
   }
   const [showModal, setShowModal] = useState(false);
 
   const [newTask, setNewTask] = useState({
     title: '',
-    assignee: '',
+    assignedTo: '',
     priority: 'Medium' as Priority,
     dueDate: '',
   });
 
-  function moveTask(taskId: number, status: Status) {
-    setTasks((current) =>
-      current.map((task) => (task.id === taskId ? { ...task, status } : task))
-    );
-  }
-
-  function addTask() {
+  async function addTask() {
     if (!newTask.title.trim()) return;
-
-    setTasks((current) => [
-      ...current,
-      {
-        id: Date.now(),
-        title: newTask.title.trim(),
-        assignee: newTask.assignee.trim() || 'Unassigned',
-        priority: newTask.priority,
-        status: 'To Do',
-        dueDate: newTask.dueDate,
-      },
-    ]);
-
-    setNewTask({
-      title: '',
-      assignee: '',
-      priority: 'Medium',
-      dueDate: '',
-    });
-
+    if (!(await createTask(newTask))) return;
+    setNewTask({ title: '', assignedTo: '', priority: 'Medium', dueDate: '' });
     setShowModal(false);
   }
 
-  function deleteTask(taskId: number) {
-    setTasks((current) => current.filter((task) => task.id !== taskId));
+  if (loading || !project) {
+    return (
+      <main className="min-h-screen bg-gray-50 p-8 text-gray-600">
+        <p>{loading ? 'Loading board...' : error}</p>
+        <Link href="/projects" className="mt-3 inline-block text-blue-600">Back to Projects</Link>
+      </main>
+    );
   }
-
-  const priorityColors: Record<Priority, string> = {
-    Low: 'bg-gray-100 text-gray-600',
-    Medium: 'bg-blue-100 text-blue-700',
-    High: 'bg-orange-100 text-orange-700',
-  };
 
   return (
     <main className="min-h-screen bg-gray-50 p-5 md:p-8">
@@ -263,7 +195,7 @@ export default function KanbanPage() {
               Back to Project
             </Link>
 
-            <h1 className="text-3xl font-bold text-gray-900">Kanban Board</h1>
+            <h1 className="text-3xl font-bold text-gray-900">{project.name}</h1>
 
             <p className="mt-2 text-sm text-gray-500">
               Organize your project tasks and track progress.
@@ -278,6 +210,10 @@ export default function KanbanPage() {
             Add Task
           </button>
         </div>
+
+        {error && (
+          <p className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>
+        )}
 
         <DndContext
           sensors={sensors}
@@ -306,6 +242,7 @@ export default function KanbanPage() {
                 </button>
               </div>
 
+              {error && <p className="mb-3 text-sm text-red-700">{error}</p>}
               <div className="space-y-4">
                 <input
                   value={newTask.title}
@@ -316,14 +253,16 @@ export default function KanbanPage() {
                   className="w-full rounded-lg border border-gray-300 px-4 py-3"
                 />
 
-                <input
-                  value={newTask.assignee}
-                  onChange={(e) =>
-                    setNewTask({ ...newTask, assignee: e.target.value })
-                  }
-                  placeholder="Assignee"
-                  className="w-full rounded-lg border border-gray-300 px-4 py-3"
-                />
+                <select
+                    value={newTask.assignedTo}
+                    onChange={(e) => setNewTask({ ...newTask, assignedTo: e.target.value })}
+                    className="w-full rounded-lg border border-gray-300 px-4 py-3"
+                  >
+                    <option value="">Unassigned</option>
+                    {members.map((m) => (
+                      <option key={m.id} value={m.id}>{m.name}</option>
+                    ))}
+                  </select>
 
                 <select
                   value={newTask.priority}
