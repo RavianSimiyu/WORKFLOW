@@ -301,7 +301,7 @@ export default function Home() {
                   Good morning, John 👋
                 </h1>
                 <p className="mt-1 text-sm text-slate-500">
-                  Here's what's happening with your workspace today.
+                Here&apos;s what&apos;s happening with your workspace today.
                 </p>
               </div>
               <div className="flex items-center gap-2 text-sm text-slate-500">
