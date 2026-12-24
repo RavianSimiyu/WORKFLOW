@@ -16,7 +16,7 @@ const HOURS = Array.from({ length: 8 }, (_, i) => i + 9);
 function getMonday(date: Date) {
   const result = new Date(date);
   const day = result.getDay();
-  result.setDate(result.getDate() + (day === 0 ? 6 : 1) - day);
+  result.setDate(result.getDate() + (day === 0 ? -6 : 1 - day));
   result.setHours(0, 0, 0, 0);
   return result;
 }
@@ -81,6 +81,7 @@ export default function AvailabilityPage() {
       const { data, error: fetchError } = await supabase
         .from("availability_slots")
         .select("starts_at, status")
+        .eq("contributor_id", user.id)
         .in("status", ["published", "reserved"]);
 
       if (fetchError) {
@@ -366,7 +367,7 @@ export default function AvailabilityPage() {
             <p className="text-sm text-slate-500">Loading slots...</p>
           ) : published.length + reserved.length === 0 ? (
             <p className="text-sm text-slate-500">
-              You haven't published any availability yet.
+              You haven&apos;t published any availability yet.
             </p>
           ) : (
             <div className="space-y-3">

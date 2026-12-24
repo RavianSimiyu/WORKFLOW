@@ -104,11 +104,12 @@ export default function ProjectDetailsPage() {
       current.map((task) => {
         if (task.id !== id) return task;
 
-        const nextStatus: Task['status'] = {
+        const order: Record<Task['status'], Task['status']> = {
           'To Do': 'In Progress',
           'In Progress': 'Completed',
           Completed: 'To Do',
-        }[task.status];
+        };
+        const nextStatus = order[task.status];
 
         return { ...task, status: nextStatus };
       })
