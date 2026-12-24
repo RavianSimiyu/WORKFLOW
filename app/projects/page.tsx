@@ -22,8 +22,8 @@ type Project = {
   name: string;
   description: string | null;
   created_by: string;
+  team_id: string;
   due_date: string | null;
-  department_id: string | null;
   priority: 'Low' | 'Medium' | 'High' | 'Urgent';
   status: 'Planning' | 'In Progress' | 'Completed' | 'On Hold';
   progress: number;
@@ -54,17 +54,20 @@ export default function ProjectsPage() {
   const [filter, setFilter] = useState('All');
   const [showModal, setShowModal] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
  
   const [form, setForm] = useState<{
     name: string;
     description: string;
     deadline: string;
     priority: Project['priority'];
+    teamId: string;
   }>({
     name: '',
     description: '',
     deadline: '',
     priority: 'Medium',
+    teamId: '',
   });
 
   useEffect(() => {
@@ -90,16 +93,23 @@ export default function ProjectsPage() {
             name,
             description,
             created_by,
+            team_id,
             due_date,
-            department_id,
             priority,
             status,
             progress
           `)
-          .eq('created_by', user.id)
           .order('created_at', { ascending: false });
   
-        if (queryError) throw queryError;
+        if (queryError) throw new Error(queryError.message);
+
+        const { data: teamRows, error: teamError } = await supabase
+          .from('teams')
+          .select('id, name')
+          .order('name');
+
+        if (teamError) throw new Error(teamError.message);
+        if (active) setTeams(teamRows ?? []);
   
         if (active) {
           setProjects((data ?? []) as Project[]);
@@ -151,15 +161,8 @@ export default function ProjectsPage() {
         throw new Error('You must be signed in to create a project.');
       }
   
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('company_id')
-        .eq('id', user.id)
-        .single();
-  
-      if (profileError || !profile?.company_id) {
-        throw new Error('Your user profile does not have a company assigned.');
-      }
+      const teamId = form.teamId || teams[0]?.id;
+      if (!teamId) throw new Error('Create or join a team first.');
   
       const { data: newProject, error: insertError } = await supabase
         .from('projects')
@@ -167,7 +170,7 @@ export default function ProjectsPage() {
           name: form.name.trim(),
           description: form.description.trim() || null,
           created_by: user.id,
-          company_id: profile.company_id,
+          team_id: teamId,
           due_date: form.deadline || null,
           priority: form.priority,
           status: 'Planning',
@@ -177,7 +180,7 @@ export default function ProjectsPage() {
         .single();
   
       if (insertError) {
-        throw insertError;
+        throw new Error(insertError.message);
       }
   
       setProjects((current) => [newProject as Project, ...current]);
@@ -187,6 +190,7 @@ export default function ProjectsPage() {
         description: '',
         deadline: '',
         priority: 'Medium',
+        teamId: '',
       });
   
       setShowModal(false);
@@ -210,12 +214,13 @@ export default function ProjectsPage() {
               <span>Workspace</span>
               <span>/</span>
               <span>Projects</span>
+              <a href="/teams" className="ml-3 text-violet-700">Teams</a>
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-slate-900">
               Projects
             </h1>
             <p className="mt-2 text-sm text-slate-500">
-              Organize, manage and track all your company projects.
+              Organize, manage and track your team projects.
             </p>
           </div>
 
@@ -295,7 +300,7 @@ export default function ProjectsPage() {
         )}
 
         {/* Projects grid */}
-        {!loading  && !error && filteredProjects.length > 0 && (
+        {!loading && filteredProjects.length > 0 && (
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
           {filteredProjects.map((project) => (
             <article
@@ -357,7 +362,7 @@ export default function ProjectsPage() {
               <div className="space-y-3 border-t border-slate-100 pt-4">
                 <div className="flex items-center gap-2 text-xs text-slate-500">
                   <Users size={15} />
-                  <span>Created by you</span>
+                  <span>{teams.find((t) => t.id === project.team_id)?.name}</span>
                 </div>
                 {project.due_date && (
                 <div className="flex items-center gap-2 text-xs text-slate-500">
@@ -410,6 +415,26 @@ export default function ProjectsPage() {
               </div>
 
               <form onSubmit={createProject} className="space-y-4">
+                {error && <p className="text-sm text-red-700">{error}</p>}
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium">Team *</label>
+                  {teams.length === 0 ? (
+                    <a href="/teams" className="text-sm text-violet-700 underline">
+                      Create or join a team first
+                    </a>
+                  ) : (
+                    <select
+                      value={form.teamId || teams[0].id}
+                      onChange={(e) => setForm({ ...form, teamId: e.target.value })}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm"
+                    >
+                      {teams.map((t) => (
+                        <option key={t.id} value={t.id}>{t.name}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
                 <div>
                   <label className="mb-1.5 block text-sm font-medium">
                     Project name *
@@ -460,7 +485,7 @@ export default function ProjectsPage() {
 
                 <div>
                   <label className="mb-1.5 block text-sm font-medium">
-                    Deadline *
+                    Deadline
                   </label>
                   <input
                     type="date"

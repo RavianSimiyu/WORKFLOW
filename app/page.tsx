@@ -202,6 +202,8 @@ export default function Home() {
 
                       if (item.label === 'Projects') {
                         router.push('/projects');
+                      } else if (item.label === 'Team') {
+                        router.push('/teams');
                       } else if (item.label === 'Dashboard') {
                         router.push('/');
                       }
