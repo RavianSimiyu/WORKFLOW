@@ -371,7 +371,9 @@ export default function AvailabilityPage() {
             </p>
           ) : (
             <div className="space-y-3">
-              {[...published, ...reserved].sort().map((key) => {
+              {[...published, ...reserved]
+                .sort((a, b) => keyToDate(a).getTime() - keyToDate(b).getTime())
+                .map((key) => {
                 const date = keyToDate(key);
                 const isReserved = reserved.includes(key);
 

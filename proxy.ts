@@ -7,12 +7,6 @@ export async function proxy(request: NextRequest) {
     request,
   });
 
-  console.log("Supabase URL:", !!process.env.NEXT_PUBLIC_SUPABASE_URL);
-  console.log(
-    "Supabase Key:",
-    !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  );
-
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -63,7 +57,11 @@ export async function proxy(request: NextRequest) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = "/";
 
-    return NextResponse.redirect(redirectUrl);
+    const redirectResponse = NextResponse.redirect(redirectUrl);
+    supabaseResponse.cookies.getAll().forEach((cookie) => {
+      redirectResponse.cookies.set(cookie);
+    });
+    return redirectResponse;
   }
 
   return supabaseResponse;
